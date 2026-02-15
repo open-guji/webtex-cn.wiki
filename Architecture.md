@@ -1,83 +1,325 @@
-# WebTeX-CN 整体架构设计
+# WebTeX-CN Architecture
 
-> 将 luatex-cn 古籍竖排 TeX 文件转换为 HTML+CSS 网页展示
+> Convert luatex-cn `.tex` files to HTML+CSS for vertical Chinese typesetting
 
-## 1. 项目定位
+## 1. Project Goal
 
-WebTeX-CN 是一个纯前端 JavaScript 工具，接收与 [luatex-cn](https://github.com/open-guji/luatex-cn) 兼容的 `.tex` 输入文件，解析其中的命令和内容，在浏览器中生成竖排古籍排版的 HTML+CSS 页面。
+WebTeX-CN is a pure-frontend JavaScript tool that takes [luatex-cn](https://github.com/open-guji/luatex-cn) compatible `.tex` files and renders them as vertical Chinese text in the browser using HTML+CSS.
 
-### 核心目标
-- **输入兼容**：接受 luatex-cn 的 `.tex` 文件格式，支持相同的命令体系
-- **网页展示**：通过 HTML + CSS（`writing-mode: vertical-rl`）实现竖排
-- **大致还原**：不追求精确到像素的还原，而是大致呈现竖排效果
-- **模板化**：通过 CSS 模板切换字体、间距、配色等样式
-- **纯前端**：全部由 JavaScript 在浏览器端完成，无需后端
+**Non-goals**: pixel-perfect reproduction. We aim for *structural fidelity* — same page breaks, same character counts per column, same layout logic — with visual rendering delegated to CSS.
 
-## 2. 与 luatex-cn 的关系
+## 2. Reference: luatex-cn Pipeline
+
+luatex-cn uses a three-stage pipeline:
 
 ```
-luatex-cn 流水线（PDF 输出）：
-  .tex → LuaTeX 引擎 → 三阶段流水线（展平→布局→渲染）→ PDF
-
-WebTeX-CN 流水线（HTML 输出）：
-  .tex → JavaScript TeX 解析器 → HTML DOM 生成器 → CSS 竖排渲染 → 网页
+TeX source → LuaTeX engine
+  Stage 1: Flatten  (linearize nested TeX nodes into flat tables)
+  Stage 2: Layout   (grid computation → layout_map with page/col/row coordinates)
+  Stage 3: Render   (assemble PDF nodes from layout_map)
+→ PDF output
 ```
 
-### 关键差异
-| 方面 | luatex-cn | WebTeX-CN |
-|------|-----------|-----------|
-| 排版引擎 | LuaTeX（网格精确定位） | CSS `writing-mode: vertical-rl` |
-| 布局精度 | 像素级精确 | 大致还原，依赖浏览器排版 |
-| 输出格式 | PDF | HTML + CSS |
-| 运行环境 | TeX Live 命令行 | 浏览器 / Node.js |
-| 分页 | 物理分页 | CSS 分页（可选） |
+Key luatex-cn concepts we borrow:
+- **Grid-based layout**: each character occupies a cell at (page, col, row)
+- **Style registry**: styles get unique IDs, persist across page boundaries
+- **Plugin architecture**: each feature (judou, jiazhu, meipi...) has `initialize/layout/render` methods
+- **Separation of layout and rendering**: layout computes positions, render only visualizes
 
-## 3. 整体架构
+## 3. WebTeX-CN Pipeline (Redesigned)
 
-```mermaid
-graph TD
-    A["用户 .tex 文件"] --> B["Layer 1: TeX 解析器 (tex-parser.js)"]
-    B --> C["Layer 2: 文档模型 (document-model.js)"]
-    C --> D["Layer 3: HTML 生成器 (html-generator.js)"]
-    D --> E["Layer 4: CSS 模板系统 (templates/)"]
-    
-    subgraph "Parser"
-    B1[Tokenizer]
-    B2[Parser]
-    end
-    
-    subgraph "Document Model"
-    C1[DocumentNode]
-    C2[Jiazhu/Sidenote/etc.]
-    end
+```
+TeX source
+    ↓
+┌─────────────────────────────────────────┐
+│  Stage 1: PARSE                         │
+│  Tokenizer → Parser + CommandRegistry   │
+│  Output: AST (Abstract Syntax Tree)     │
+└─────────────────────────────────────────┘
+    ↓
+┌─────────────────────────────────────────┐
+│  Stage 2: RESOLVE                       │
+│  ConfigResolver                         │
+│  Collects: template, grid config,       │
+│    punctuation mode, style overrides,   │
+│    metadata (title, chapter)            │
+│  Output: ResolvedConfig                 │
+└─────────────────────────────────────────┘
+    ↓
+┌─────────────────────────────────────────┐
+│  Stage 3: LAYOUT                        │
+│  GridLayoutEngine (uses ResolvedConfig) │
+│  Walks AST, assigns (page, col, row)   │
+│  Handles: page breaks, jiazhu segments, │
+│    judou punctuation, indentation       │
+│  Output: LayoutResult                   │
+│  *** THIS MUST MATCH luatex-cn ***      │
+└─────────────────────────────────────────┘
+    ↓
+┌─────────────────────────────────────────┐
+│  Stage 4: RENDER                        │
+│  HTMLRenderer (pure visualization)      │
+│  Converts LayoutResult → HTML+CSS       │
+│  No layout logic, no position computing │
+│  Output: HTML string                    │
+└─────────────────────────────────────────┘
 ```
 
-## 4. 核心模块划分
+### Critical Invariant
 
-### 4.1 TeX 解析器 (`src/parser/`)
-负责将 `.tex` 文件解析为结构化的文档 AST。包含词法分析（Tokenizer）、语法分析（Parser）、命令注册表和环境注册表。
+> **Layout stage must produce identical page breaks and character positions as luatex-cn.**
+> Rendering stage may have visual differences (fonts, spacing, colors) — that's acceptable.
+> But layout (which characters on which page, which column, which row) must match exactly.
 
-### 4.2 文档模型 (`src/model/`)
-定义文档的内部数据结构，如正文块、段落、夹注、侧批、眉批等节点。
+## 4. Module Structure
 
-### 4.3 HTML 生成器 (`src/renderer/`)
-将文档模型渲染为 HTML，包含主渲染器、分页构建器和工具函数。
+```
+src/
+├── index.js                    # Public API
+├── parser/
+│   ├── tokenizer.js            # Lexical analysis: TeX → Token[]
+│   ├── parser.js               # Syntactic analysis: Token[] → AST
+│   ├── commands.js             # CommandRegistry: command definitions + schemas
+│   └── index.js                # Module entry, dependency injection
+├── model/
+│   ├── nodes.js                # NodeType enum, createNode(), parseKeyValue()
+│   └── config.js               # ResolvedConfig type, ConfigResolver
+├── layout/
+│   └── grid-layout.js          # GridLayoutEngine + layout() entry point
+├── renderer/
+│   └── html-renderer.js        # LayoutResult → HTML
+├── utils/
+│   ├── text.js                 # getPlainText, escapeHTML, parseColor
+│   ├── jiazhu.js               # splitJiazhu, splitJiazhuMulti
+│   └── judou.js                # getJudouRichText, judou classification
+├── config/
+│   └── templates.js            # Template CSS map, grid configs
+└── templates/
+    ├── base.css                # Shared CSS variables and base styles
+    ├── siku-quanshu.css
+    ├── siku-quanshu-colored.css
+    ├── honglou.css
+    └── minimal.css
+```
 
-### 4.4 CSS 模板 (`src/templates/`)
-可替换的 CSS 样式文件，包括 `base.css`（基础样式）以及具体风格的模板（如 `siku-quanshu.css`）。
+## 5. Key Design Decisions
 
-## 5. 使用方式
+### 5.1 CommandRegistry: Rich Definitions
 
-### 方式 A：静态 HTML 文件（推荐）
+Current problem: commands.js only stores parsing hints (`{args, node, alias}`).
+
+New design: each command definition includes:
+
+```js
+{
+  // Parsing
+  args: ['optional', 'required'],
+  aliases: ['English', '简体', '繁体'],
+
+  // Semantics
+  category: 'annotation',     // annotation | decoration | layout | setup | structure | ignored
+  nodeType: 'jiazhu',
+
+  // Parameters
+  params: {
+    'font-size': { type: 'dimension', default: '0.7em' },
+    'align': { type: 'enum', values: ['outward', 'inward'], default: 'outward' },
+    'font-color': { type: 'color' },
+  },
+
+  // Behavior hints (for documentation and future plugin system)
+  layout: 'inline',           // inline | block | float | marker
+  description: 'Interlinear dual-column annotation',
+}
+```
+
+This serves three purposes:
+1. **Parsing**: how to consume tokens
+2. **Documentation**: auto-generate Command Reference
+3. **Future plugins**: each category can have its own layout/render handler
+
+### 5.2 ConfigResolver: Centralized Configuration
+
+Current problem: setup commands are collected by parser, then consumed separately by layout (for grid/punct mode) and renderer (for CSS variables). Template resolution is duplicated.
+
+New design: a `ConfigResolver` that runs after parsing:
+
+```js
+// model/config.js
+export function resolveConfig(ast) {
+  return {
+    templateId: 'siku-quanshu',
+    grid: { nRows: 21, nCols: 8 },
+    punctMode: 'normal',          // 'normal' | 'judou' | 'none'
+    meta: { title: '...', chapter: '...' },
+    cssOverrides: {               // CSS variable overrides from setup commands
+      '--wtc-font-size': '22px',
+      '--wtc-jiazhu-color': '#c00',
+    },
+    // Raw setup commands preserved for extensibility
+    setupCommands: [...],
+  };
+}
+```
+
+Both layout and renderer receive this same object — single source of truth.
+
+### 5.3 Strict Layout/Render Separation
+
+**Layout** answers: "which page, which column, which row?"
+- Input: AST + ResolvedConfig
+- Output: LayoutResult `{ pages: [{items, floats, halfBoundary}], config }`
+- Must match luatex-cn exactly
+- No HTML generation, no CSS knowledge
+
+**Renderer** answers: "what HTML/CSS for this positioned item?"
+- Input: LayoutResult
+- Output: HTML string
+- May have visual differences (acceptable)
+- No position computation, no grid math
+- Does NOT import from layout module
+
+### 5.4 Shared Utilities
+
+Functions used by both layout and renderer move to `src/utils/`:
+- `getPlainText(children)` → `utils/text.js`
+- `splitJiazhu()`, `splitJiazhuMulti()` → `utils/jiazhu.js`
+- `getJudouRichText()`, judou classification → `utils/judou.js`
+- `escapeHTML()`, `parseColor()` → `utils/text.js`
+
+This eliminates the current anti-pattern where renderer imports from layout.
+
+### 5.5 Single Render Path
+
+HTMLRenderer has a single entry point: `renderFromLayout(layoutResult)`.
+
+The legacy `render()` / `renderPage()` methods that walked the AST directly (bypassing layout) have been removed. All call sites (CLI, public API, tests) now use the four-stage pipeline: parse → resolve → layout → renderFromLayout.
+
+## 6. Data Flow Detail
+
+### 6.1 AST Node Structure
+
+```js
+{
+  type: NodeType.JIAZHU,       // from NodeType enum
+  children: [...],              // child nodes (recursive)
+  options: { align: 'outward' }, // parsed from [key=value]
+  value: '...',                 // for simple nodes (TEXT, SPACE, etc.)
+}
+```
+
+### 6.2 LayoutResult Structure
+
+```js
+{
+  pages: [
+    {
+      items: [
+        { node, col, row, indent, jiazhuSegments?, ... },
+        { node: { type: LayoutMarker.PARAGRAPH_START }, col, row, indent, paragraphNode },
+        ...
+      ],
+      floats: [node, ...],       // MEIPI, PIZHU, STAMP
+      halfBoundary: number,       // index where right half-page ends
+    },
+    ...
+  ],
+  config: ResolvedConfig,        // single source of truth
+}
+```
+
+### 6.3 Marker Stack Pattern
+
+Compound nodes (paragraph, list) can span page boundaries. The layout engine emits open/close markers:
+
+```
+Page 1:  PARAGRAPH_START → text items → (page break)
+Page 2:  (continued) → text items → PARAGRAPH_END
+```
+
+The renderer maintains a marker stack. When splitting at page boundary:
+1. Close all open markers (emit `</span>`)
+2. Carry the open stack to the next half-page
+3. Re-open all carried markers (emit `<span ...>`)
+
+This ensures valid HTML across page breaks.
+
+## 7. Template System
+
+Templates are pure CSS files that override CSS custom properties:
+
+```css
+/* siku-quanshu.css */
+[data-template="siku-quanshu"] {
+  --wtc-page-background: #f5f0e8;
+  --wtc-border-color: #8b4513;
+  --wtc-font-family: "Noto Serif SC", serif;
+}
+```
+
+Template resolution priority:
+1. `\documentclass[template]{ltc-guji}` — template option
+2. `\gujiSetup{template=...}` — runtime override
+3. Default: `siku-quanshu`
+
+Grid config is template-specific:
+| Template | nRows | nCols |
+|----------|-------|-------|
+| siku-quanshu | 21 | 8 |
+| siku-quanshu-colored | 21 | 8 |
+| honglou | 20 | 9 |
+| minimal | 21 | 8 |
+
+## 8. CSS Layout Strategy
+
+Vertical Chinese text uses `writing-mode: vertical-rl` (right-to-left columns, top-to-bottom characters).
+
+Key CSS concepts:
+- **inline direction** = vertical (top → bottom) = "height" in normal CSS
+- **block direction** = horizontal (right → left) = "width" in normal CSS
+- A `<br>` creates a column break (new column to the left)
+- `inline-block` elements create sub-grids within the flow
+
+Page structure:
 ```html
-<script src="webtex-cn/webtex-cn.js"></script>
-<div id="webtex-container"></div>
-<script>
-  WebTeX.render('example.tex', '#webtex-container');
-</script>
+<div class="wtc-page">
+  <!-- Right half-page -->
+  <div class="wtc-spread wtc-spread-right">
+    <div class="wtc-half-page wtc-half-right">
+      <div class="wtc-content-border">
+        <div class="wtc-content">
+          <!-- vertical-rl text content -->
+        </div>
+      </div>
+    </div>
+    <div class="wtc-banxin"><!-- 版心: title, chapter, fish-tails --></div>
+  </div>
+  <!-- Left half-page -->
+  <div class="wtc-spread wtc-spread-left">
+    ...
+  </div>
+</div>
 ```
 
-### 方式 B：Node.js 预编译
-```bash
-npx webtex-cn build example.tex -o output/
-```
+## 9. Comparison with luatex-cn Architecture
+
+| Aspect | luatex-cn | WebTeX-CN |
+|--------|-----------|-----------|
+| Stage 1 | Flatten (TeX nodes → flat Lua tables) | Parse (TeX source → AST) |
+| Stage 2 | Layout (grid computation → layout_map) | Layout (grid walk → LayoutResult) |
+| Stage 3 | Render (layout_map → PDF nodes) | Render (LayoutResult → HTML) |
+| Config | Implicit in TeX state | Explicit ResolvedConfig object |
+| Style Registry | Attribute-based, cross-page | Marker stack pattern |
+| Plugins | initialize/layout/render lifecycle | Command categories (future: plugin interface) |
+| Grid | Physical coordinates in pt | Virtual grid (col, row), CSS does positioning |
+
+## 10. Implementation Status
+
+All P0–P3 features are implemented:
+
+- **P0 Layout Accuracy**: Page breaks, character positioning, jiazhu segmentation, indentation — all match luatex-cn
+- **P1 Core Commands**: Text flow, paragraphs, column breaks, jiazhu, decorations, setup commands
+- **P2 Extended Commands**: Meipi, pizhu, sidenote, textbox, judou punctuation, lists
+- **P3 Advanced Features**: Multi-page output, banxin (版心), template system, CLI tool
+
+**132 tests** across 6 test modules. **91 commands** tracked (37 full, 15 partial, 27 not implemented, 8 N/A).
