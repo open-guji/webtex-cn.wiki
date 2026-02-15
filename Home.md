@@ -1,43 +1,43 @@
-# WebTeX-CN Wiki
+# WebTeX-CN 维基
 
-Welcome to the **WebTeX-CN** wiki!
+欢迎来到 **WebTeX-CN** 维基！
 
-## What is WebTeX-CN?
+## 什么是 WebTeX-CN？
 
-**WebTeX-CN** is a pure-frontend JavaScript tool that converts [luatex-cn](https://github.com/open-guji/luatex-cn) classical vertical-typesetting TeX files into HTML+CSS web pages.
+**WebTeX-CN** 是一个纯前端 JavaScript 工具，可将 [luatex-cn](https://github.com/open-guji/luatex-cn) 古籍垂直排版 TeX 文件转换为 HTML+CSS 网页。
 
-It takes `.tex` input files compatible with `luatex-cn`, parses their commands and content, and renders vertical classical Chinese typesetting in the browser.
+它接收与 `luatex-cn` 兼容的 `.tex` 输入文件，解析其中的命令和内容，并在浏览器中渲染垂直的中国古籍排版。
 
-### Relationship to luatex-cn
+### 与 luatex-cn 的关系
 
-- **Input compatible**: Supports the same command system (`\夹注`, `\侧批`, `\抬头`, etc.)
-- **Same goal**: Faithful reproduction of classical Chinese book typesetting
-- **Different output**: `luatex-cn` produces pixel-perfect PDF via LuaTeX; `WebTeX-CN` produces HTML+CSS for online reading
+- **输入兼容**：支持相同的命令系统（`\夹注`、`\侧批`、`\抬头`等）
+- **目标一致**：忠实再现中国古籍排版
+- **输出不同**：`luatex-cn` 通过 LuaTeX 生成像素级的 PDF；`WebTeX-CN` 生成用于在线阅读的 HTML+CSS
 
-### Design Principles
+### 设计原则
 
-1. **Structural fidelity**: Page breaks and character positioning must match luatex-cn exactly
-2. **Visual approximation**: CSS rendering may differ slightly from PDF — that's acceptable
-3. **Zero backend**: All processing happens in the browser via JavaScript
-4. **Template-driven**: CSS templates control visual style (四库全书, 红楼梦, etc.)
+1. **结构忠实**：分页和字符定位必须与 luatex-cn 完全一致
+2. **视觉近似**：CSS 渲染可能与 PDF 略有不同 — 这是可以接受的
+3. **零后端**：所有处理均通过 JavaScript 在浏览器中完成
+4. **模板驱动**：CSS 模板控制视觉样式（四库全书、红楼梦等）
 
-## Navigation
+## 导航
 
-### Architecture & Design
-- [[Architecture]] — Pipeline design, module structure, data flow
-- [[TeX-Parser-Design]] — Tokenizer and parser implementation
-- [[HTML-CSS-Layout]] — CSS vertical typesetting strategy
-- [[Template-System]] — CSS template system
+### 架构与设计
+- [[Architecture]] — 流水线设计、模块结构、数据流
+- [[TeX-Parser-Design]] — 分词器和解析器实现
+- [[HTML-CSS-Layout]] — CSS 垂直排版策略
+- [[Template-System]] — CSS 模板系统
 
-### Reference
-- [[Command-Reference]] — Complete command list with implementation status (91 commands tracked)
+### 参考
+- [[Command-Reference]] — 完整的命令列表及其实现状态（已追踪 91 条命令）
 
-### Planning
-- [[Implementation-Roadmap]] — Feature roadmap and priorities
+### 规划
+- [[Implementation-Roadmap]] — 功能路线图和优先级
 
-## Quick Start
+## 快速开始
 
-### Browser
+### 浏览器
 ```html
 <script src="webtex-cn.js"></script>
 <div id="container"></div>
@@ -56,18 +56,18 @@ npx webtex-cn serve example.tex
 ```js
 import { renderToHTML, parse, layout } from 'webtex-cn';
 
-// Full pipeline
+// 完整流水线
 const html = renderToHTML(texSource);
 
-// Step by step
+// 分步执行
 const { ast } = parse(texSource);
 const layoutResult = layout(ast);
-// layoutResult.pages[0].items → positioned elements
+// layoutResult.pages[0].items → 已定位的元素
 ```
 
-## Project Stats
+## 项目统计
 
-- **132 tests** across 6 test modules
-- **91 commands** tracked (37 full, 15 partial, 27 not implemented, 8 N/A)
-- **4 CSS templates**: siku-quanshu, siku-quanshu-colored, honglou, minimal
-- **~43KB** minified bundle size
+- **132 个测试项目** 涵盖 6 个测试模块
+- **追踪 91 条命令**（37 条完全实现，15 条部分实现，27 条未实现，8 条不适用）
+- **4 个 CSS 模板**：siku-quanshu (四库全书), siku-quanshu-colored (彩色四库), honglou (红楼), minimal (极简)
+- **约 43KB** 压缩后的包大小
